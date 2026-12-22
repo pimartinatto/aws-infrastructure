@@ -1,8 +1,10 @@
-# aws-infrastructure
+# terraform-localstack-lab
 
-Infrastructure as code that runs entirely on a laptop, for free. Terraform builds AWS resources inside [LocalStack](https://www.localstack.cloud/) (an AWS emulator running in Docker), and GitHub Actions checks every change before it reaches `main`.
+Infrastructure as code that runs entirely on a laptop, for free. Terraform builds AWS resources inside [LocalStack](https://www.localstack.cloud/) (an AWS emulator running in Docker), and GitHub Actions plans, applies and tests every change in a throwaway copy of LocalStack before it reaches `main`.
 
-Nothing here is deployed to real AWS and nothing costs money. The goal is a safe place to practise and show a real engineering workflow: version control, code review, automated checks and secret scanning.
+Nothing here is deployed to real AWS and nothing costs money. The goal is a safe place to practise and show a real engineering workflow: modules, environments, remote state, pull requests, automated checks and secret scanning.
+
+![All four CI checks passing](docs/images/ci-green-run.png)
 
 ## How it works
 
@@ -11,21 +13,37 @@ flowchart LR
     dev[Developer] -->|git push / pull request| gh[GitHub]
     gh --> ci[GitHub Actions]
     ci --> scan[gitleaks: secret scan]
-    ci --> plan[terraform fmt, validate, plan]
+    ci --> plan[fmt, validate, plan]
+    plan --> test[apply and test: dev, prod-like]
     plan --> lsci[(LocalStack in the CI runner)]
+    test --> lsci
     dev -->|lstk terraform apply| lslocal[(LocalStack in Docker on the PC)]
+    lslocal --- state[(Remote state in S3 on LocalStack)]
 ```
 
-- **Locally**, `lstk` starts LocalStack and runs Terraform against it. The resources live in a Docker container and disappear when it is reset.
-- **In CI**, every pull request starts a temporary LocalStack inside the GitHub runner, runs `terraform plan` against it, then throws it away.
+- **Locally**, `lstk` starts LocalStack and runs Terraform against it. The resources and the Terraform state live in a Docker container and disappear when it is reset.
+- **In CI**, every pull request starts a temporary LocalStack inside the GitHub runner. The pipeline plans the change, applies it for two environments, checks that the resources really exist, then throws everything away.
 - **Before every commit**, a pre-commit hook runs [gitleaks](https://github.com/gitleaks/gitleaks) to block secrets. CI repeats the scan over the full history.
+
+## What gets built
+
+A reusable module, `app-storage`, creates for each environment:
+
+- an S3 bucket (`devops-lab-<env>-data`) with versioning on and public access blocked
+- a DynamoDB table (`devops-lab-<env>-items`) with on-demand billing
+
+Two environments use the same module: `dev` and `prod-like`, selected with a variable file in `terraform/envs/`.
+
+Terraform state is kept remotely in an S3 bucket on LocalStack, using S3's native lock file to prevent two runs from writing at once.
 
 ## What is in the repo
 
 | Path | Purpose |
 |---|---|
-| `terraform/` | Terraform code. Currently one S3 bucket as a first demo. |
-| `.github/workflows/terraform.yml` | CI: secret scan, `fmt`, `validate`, `plan` |
+| `terraform/` | Root configuration, remote-state backend and variables |
+| `terraform/modules/app-storage/` | Reusable module: S3 bucket and DynamoDB table |
+| `terraform/envs/` | Per-environment variable files (`dev`, `prod-like`) |
+| `.github/workflows/terraform.yml` | CI: secret scan, `fmt`, `validate`, `plan`, apply-and-test |
 | `.github/dependabot.yml` | Weekly updates for the GitHub Actions versions |
 | `.pre-commit-config.yaml` | Local gitleaks hook |
 | `docker-compose.yml` | Alternative way to start LocalStack without `lstk` |
@@ -36,7 +54,7 @@ flowchart LR
 ### Requirements
 
 - Docker (Docker Desktop, or Docker Engine in WSL2)
-- Terraform
+- Terraform 1.10 or newer
 - Git
 - [`lstk`](https://docs.localstack.cloud/aws/developer-tools/running-localstack/lstk/), the LocalStack CLI (`npm install -g @localstack/lstk`)
 - The AWS CLI
@@ -50,20 +68,24 @@ flowchart LR
 lstk login
 lstk start
 
-# 2. Create the resources
+# 2. Create the resources for one environment
 cd terraform
 lstk terraform init
-lstk terraform plan
-lstk terraform apply
+lstk terraform workspace new dev          # once per environment
+lstk terraform plan -var-file=envs/dev.tfvars
+lstk terraform apply -var-file=envs/dev.tfvars
 
 # 3. Check the result
 lstk aws s3 ls
+lstk aws dynamodb list-tables
 
 # 4. Tear it down
-lstk terraform destroy
+lstk terraform destroy -var-file=envs/dev.tfvars
 ```
 
-To use the compose file instead of `lstk`, copy `.env.example` to `.env`, add your token, and run `docker compose up -d`.
+On Windows PowerShell, put quotes around the variable-file argument, for example `"-var-file=envs/dev.tfvars"`. Otherwise PowerShell splits it at the dot.
+
+To use the compose file instead of `lstk` for starting LocalStack, copy `.env.example` to `.env`, add your token, and run `docker compose up -d`.
 
 ### Enable the secret-scan hook
 
@@ -77,25 +99,28 @@ The workflow in `.github/workflows/terraform.yml` runs on every pull request and
 
 1. **secret-scan** scans the full Git history with gitleaks.
 2. **plan** checks formatting (`terraform fmt`), starts LocalStack, runs `terraform init`, `validate` and `plan`.
+3. **apply-test** runs once for `dev` and once for `prod-like`, in parallel. It applies the stack in a fresh LocalStack, then checks that the bucket exists, that versioning is enabled and that the DynamoDB table exists.
 
-The `plan` job needs a repository secret named `LOCALSTACK_AUTH_TOKEN` (a LocalStack CI Auth Token). Dependabot pull requests read secrets from a separate store, so the same token must also be added as a Dependabot secret.
+The jobs need a repository secret named `LOCALSTACK_AUTH_TOKEN` (a LocalStack CI Auth Token). Dependabot pull requests read secrets from a separate store, so the same token must also be added as a Dependabot secret.
 
 ## Security notes
 
-- `.env`, Terraform state (`*.tfstate`) and the `.terraform/` folder are ignored by Git.
-- The auth token is never committed: locally it lives in `.env`, in CI it is a GitHub secret.
-- Terraform state is local only. A real project would use a remote backend.
+- `.env`, Terraform state files, the `.terraform/` folder and generated `*_override.tf` files are ignored by Git.
+- The auth token is never committed: locally it lives in `.env` or in the `lstk` login, in CI it is a GitHub secret.
+- Secrets are scanned twice: before each commit and again in CI.
+- The S3 bucket created by the module blocks all public access.
 
 ## Roadmap
 
 - [x] Terraform against LocalStack
 - [x] CI with fmt, validate and plan
 - [x] Secret scanning (pre-commit and CI)
-- [ ] Apply-and-test job in CI
-- [ ] A larger example stack (modules, variables, outputs)
+- [x] Reusable module with two environments
+- [x] Remote state with locking
+- [x] Apply-and-test job in CI
 - [ ] Local Kubernetes with kind, Helm and Argo CD
 - [ ] Monitoring with Prometheus and Grafana
 
 ## Limitations
 
-LocalStack emulates AWS, so behaviour can differ from the real service, and some services need a paid LocalStack plan. Treat this repo as a learning and portfolio environment, not as proof that a design works in production.
+LocalStack emulates AWS, so behaviour can differ from the real service, and some services need a paid LocalStack plan. The CI apply runs against a disposable LocalStack, so it proves that the code works, not that anything is deployed. Treat this repo as a learning and portfolio environment, not as proof that a design works in production.
