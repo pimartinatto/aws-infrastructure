@@ -103,6 +103,20 @@ The workflow in `.github/workflows/terraform.yml` runs on every pull request and
 
 The jobs need a repository secret named `LOCALSTACK_AUTH_TOKEN` (a LocalStack CI Auth Token). Dependabot pull requests read secrets from a separate store, so the same token must also be added as a Dependabot secret.
 
+### Proof that it works
+
+The apply-and-test job, with its three checks on the created resources:
+
+![The apply-test job for dev: apply, then checks for the bucket, versioning and the table](docs/images/ci-apply-test-job.png)
+
+The same stack created locally. Both environments have their own bucket, plus the bucket that holds the remote Terraform state:
+
+![lstk aws s3 ls showing the dev, prod-like and tfstate buckets](docs/images/local-s3-buckets.png)
+
+And one DynamoDB table per environment:
+
+![lstk aws dynamodb list-tables showing the dev and prod-like tables](docs/images/local-dynamodb-tables.png)
+
 ## Security notes
 
 - `.env`, Terraform state files, the `.terraform/` folder and generated `*_override.tf` files are ignored by Git.
