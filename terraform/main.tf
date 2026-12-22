@@ -1,13 +1,28 @@
 terraform {
+  required_version = ">= 1.5"
+
   required_providers {
-    aws = { source = "hashicorp/aws" }
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
+    }
   }
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = var.region
+
+  default_tags {
+    tags = {
+      project     = var.project
+      environment = var.environment
+      managed_by  = "terraform"
+    }
+  }
 }
 
-resource "aws_s3_bucket" "demo" {
-  bucket = "devops-demo-bucket"
+module "app_storage" {
+  source      = "./modules/app-storage"
+  project     = var.project
+  environment = var.environment
 }

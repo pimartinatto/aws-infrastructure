@@ -34,4 +34,4 @@ jobs:
       - run: lstk start
       - run: lstk terraform init
       - run: terraform validate
-      - run: lstk terraform plan
+      - run: lstk terraform plan -var-file=envs/dev.tfvars
