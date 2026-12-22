@@ -35,3 +35,31 @@ jobs:
       - run: lstk terraform init
       - run: terraform validate
       - run: lstk terraform plan -var-file=envs/dev.tfvars
+  apply-test:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [dev, prod-like]
+    defaults:
+      run:
+        working-directory: terraform
+    env:
+      LOCALSTACK_AUTH_TOKEN: ${{ secrets.LOCALSTACK_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install -g @localstack/lstk
+      - run: lstk start
+      - run: lstk terraform init
+      - run: lstk terraform apply -auto-approve -var-file=envs/${{ matrix.env }}.tfvars
+      - name: Check the bucket exists
+        run: lstk aws s3api head-bucket --bucket devops-lab-${{ matrix.env }}-data
+      - name: Check versioning is on
+        run: lstk aws s3api get-bucket-versioning --bucket devops-lab-${{ matrix.env }}-data | grep -q Enabled
+      - name: Check the table exists
+        run: lstk aws dynamodb describe-table --table-name devops-lab-${{ matrix.env }}-items
