@@ -2,6 +2,8 @@
 
 Infrastructure as code that runs entirely on a laptop, for free. Terraform builds AWS resources inside [LocalStack](https://www.localstack.cloud/) (an AWS emulator running in Docker), and GitHub Actions plans, applies and tests every change in a throwaway copy of LocalStack before it reaches `main`.
 
+A second part runs a local Kubernetes cluster ([kind](https://kind.sigs.k8s.io/)) where [Argo CD](https://argo-cd.readthedocs.io/) deploys a Helm chart straight from this repo (GitOps).
+
 Nothing here is deployed to real AWS and nothing costs money. The goal is a safe place to practise and show a real engineering workflow: modules, environments, remote state, pull requests, automated checks and secret scanning.
 
 ![All four CI checks passing](docs/images/ci-green-run.png)
@@ -43,6 +45,8 @@ Terraform state is kept remotely in an S3 bucket on LocalStack, using S3's nativ
 | `terraform/` | Root configuration, remote-state backend and variables |
 | `terraform/modules/app-storage/` | Reusable module: S3 bucket and DynamoDB table |
 | `terraform/envs/` | Per-environment variable files (`dev`, `prod-like`) |
+| `helm/demo-app/` | Helm chart for the demo web app (nginx) |
+| `argocd/demo-app.yaml` | Argo CD Application: deploy `helm/demo-app` from `main` |
 | `.github/workflows/terraform.yml` | CI: secret scan, `fmt`, `validate`, `plan`, apply-and-test |
 | `.github/dependabot.yml` | Weekly updates for the GitHub Actions versions |
 | `.pre-commit-config.yaml` | Local gitleaks hook |
@@ -117,6 +121,46 @@ And one DynamoDB table per environment:
 
 ![lstk aws dynamodb list-tables showing the dev and prod-like tables](docs/images/local-dynamodb-tables.png)
 
+## GitOps with Argo CD
+
+A local Kubernetes cluster (kind) runs Argo CD, which watches this repository and deploys the Helm chart in `helm/demo-app/`. Git is the source of truth: merge a change to `main` and the cluster updates itself, with no `kubectl` or `helm` commands.
+
+```mermaid
+flowchart LR
+    dev[Developer] -->|pull request| main[main branch]
+    main -->|polled about every 3 min| argo[Argo CD in kind]
+    argo -->|sync| pods[demo-app pods]
+```
+
+The Application in `argocd/demo-app.yaml` turns on automated sync with `prune` and `selfHeal`, so the cluster is kept equal to what Git says.
+
+```bash
+# 1. Create the cluster
+kind create cluster --name lab
+
+# 2. Install Argo CD
+helm repo add argo https://argoproj.github.io/argo-helm
+helm install argocd argo/argo-cd -n argocd --create-namespace
+
+# 3. Tell Argo CD to deploy the chart from this repo
+kubectl apply -f argocd/demo-app.yaml
+
+# 4. Open the UI (https://localhost:8081, user: admin)
+kubectl port-forward svc/argocd-server -n argocd 8081:443
+```
+
+The first admin password is in the `argocd-initial-admin-secret` secret in the `argocd` namespace. On PowerShell, decode it with `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(...))`, because `base64 -d` does not exist there.
+
+### Proof that it works
+
+After the chart was merged, Argo CD created the app on its own. The chart asks for 2 replicas, and the app is Healthy and Synced:
+
+![Argo CD showing demo-app Healthy and Synced with 2 pods](docs/images/argocd-synced-2-pods.png)
+
+Then a pull request changed `replicaCount` from 2 to 3 in `helm/demo-app/values.yaml`. Nobody ran a command after the merge, and Argo CD added the third pod:
+
+![Argo CD showing demo-app Healthy and Synced with 3 pods after the scale-to-3 pull request](docs/images/argocd-synced-3-pods.png)
+
 ## Security notes
 
 - `.env`, Terraform state files, the `.terraform/` folder and generated `*_override.tf` files are ignored by Git.
@@ -132,7 +176,7 @@ And one DynamoDB table per environment:
 - [x] Reusable module with two environments
 - [x] Remote state with locking
 - [x] Apply-and-test job in CI
-- [ ] Local Kubernetes with kind, Helm and Argo CD
+- [x] Local Kubernetes with kind, Helm and Argo CD
 - [ ] Monitoring with Prometheus and Grafana
 
 ## Limitations
