@@ -2,7 +2,7 @@
 
 Infrastructure as code that runs entirely on a laptop, for free. Terraform builds AWS resources inside [LocalStack](https://www.localstack.cloud/) (an AWS emulator running in Docker), and GitHub Actions plans, applies and tests every change in a throwaway copy of LocalStack before it reaches `main`.
 
-A second part runs a local Kubernetes cluster ([kind](https://kind.sigs.k8s.io/)) where [Argo CD](https://argo-cd.readthedocs.io/) deploys a Helm chart straight from this repo (GitOps).
+A second part runs a local Kubernetes cluster ([kind](https://kind.sigs.k8s.io/)), also created with Terraform, where [Argo CD](https://argo-cd.readthedocs.io/) deploys a Helm chart and a monitoring stack straight from this repo (GitOps).
 
 Nothing here is deployed to real AWS and nothing costs money. The goal is a safe place to practise and show a real engineering workflow: modules, environments, remote state, pull requests, automated checks and secret scanning.
 
@@ -45,9 +45,10 @@ Terraform state is kept remotely in an S3 bucket on LocalStack, using S3's nativ
 | `terraform/` | Root configuration, remote-state backend and variables |
 | `terraform/modules/app-storage/` | Reusable module: S3 bucket and DynamoDB table |
 | `terraform/envs/` | Per-environment variable files (`dev`, `prod-like`) |
+| `terraform-kind/` | Terraform for the Kubernetes side: kind cluster, Argo CD (Helm) and the root Application |
 | `helm/demo-app/` | Helm chart for the demo web app (nginx), with a `values.schema.json` that validates `values.yaml` |
-| `argocd/demo-app.yaml` | Argo CD Application: deploy `helm/demo-app` from `main` |
-| `argocd/monitoring.yaml` | Argo CD Application: install Prometheus and Grafana (`kube-prometheus-stack`) |
+| `argocd/demo-app.yaml` | Argo CD Application: deploy `helm/demo-app` from `main` (created by the root app) |
+| `argocd/monitoring.yaml` | Argo CD Application: install Prometheus and Grafana (`kube-prometheus-stack`) (created by the root app) |
 | `.github/workflows/terraform.yml` | CI: secret scan, `fmt`, `validate`, `plan`, apply-and-test |
 | `.github/dependabot.yml` | Weekly updates for the GitHub Actions versions |
 | `.pre-commit-config.yaml` | Local gitleaks hook |
@@ -136,20 +137,30 @@ flowchart LR
 
 The Application in `argocd/demo-app.yaml` turns on automated sync with `prune` and `selfHeal`, so the cluster is kept equal to what Git says.
 
+### Rebuild everything with one command
+
+`terraform-kind/` creates the kind cluster, installs Argo CD with Helm and adds one "root" Application that watches the `argocd/` folder of this repository. Every Application file in that folder (`demo-app.yaml`, `monitoring.yaml`) is then created from Git. To add an app, add a file to `argocd/` and merge it.
+
+This part needs Docker, Terraform and kubectl. It uses plain `terraform`, not `lstk terraform`, because nothing in it touches LocalStack.
+
 ```bash
-# 1. Create the cluster
-kind create cluster --name lab
+cd terraform-kind
+terraform init
 
-# 2. Install Argo CD
-helm repo add argo https://argoproj.github.io/argo-helm
-helm install argocd argo/argo-cd -n argocd --create-namespace
+# First run on a new machine: create the cluster, then everything else
+terraform apply -target=kind_cluster.lab
+terraform apply
 
-# 3. Tell Argo CD to deploy the chart from this repo
-kubectl apply -f argocd/demo-app.yaml
-
-# 4. Open the UI (https://localhost:8081, user: admin)
+# Open the UI at https://localhost:8081 (user: admin)
 kubectl port-forward svc/argocd-server -n argocd 8081:443
+
+# Remove it all
+terraform destroy
 ```
+
+After a `terraform destroy` and a fresh `terraform apply`, the cluster, Argo CD and all three Applications came back with no other command:
+
+![Argo CD showing the root, demo-app and monitoring applications, all Healthy and Synced](docs/images/argocd-three-apps.png)
 
 The first admin password is in the `argocd-initial-admin-secret` secret in the `argocd` namespace. On PowerShell, decode it with `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(...))`, because `base64 -d` does not exist there.
 
@@ -197,6 +208,7 @@ The dashboard below is *Kubernetes / Compute Resources / Namespace (Pods)* for t
 - [x] Remote state with locking
 - [x] Apply-and-test job in CI
 - [x] Local Kubernetes with kind, Helm and Argo CD
+- [x] Kind cluster and Argo CD created by Terraform
 - [x] Monitoring with Prometheus and Grafana
 
 ## Limitations
