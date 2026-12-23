@@ -3,3 +3,6 @@
 *.tfstate
 *.tfstate.backup
 *_override.tf
+# kubeconfig files written by the kind provider contain cluster credentials
+terraform-kind/*-config
+*kubeconfig*
