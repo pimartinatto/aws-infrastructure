@@ -1,5 +1,9 @@
 # terraform-localstack-lab
 
+## TL;DR
+
+A free DevOps platform that runs entirely on a PC. Terraform builds AWS resources in LocalStack and a Kubernetes cluster in Docker, GitHub Actions gates every pull request with 5 checks, and Argo CD deploys the app and monitoring from Git.
+
 Infrastructure as code that runs entirely on a laptop, for free. Terraform builds AWS resources inside [LocalStack](https://www.localstack.cloud/) (an AWS emulator running in Docker), and GitHub Actions plans, applies and tests every change in a throwaway copy of LocalStack before it reaches `main`.
 
 A second part runs a local Kubernetes cluster ([kind](https://kind.sigs.k8s.io/)), also created with Terraform, where [Argo CD](https://argo-cd.readthedocs.io/) deploys a Helm chart and a monitoring stack straight from this repo (GitOps).
