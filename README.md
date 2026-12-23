@@ -45,7 +45,7 @@ Terraform state is kept remotely in an S3 bucket on LocalStack, using S3's nativ
 | `terraform/` | Root configuration, remote-state backend and variables |
 | `terraform/modules/app-storage/` | Reusable module: S3 bucket and DynamoDB table |
 | `terraform/envs/` | Per-environment variable files (`dev`, `prod-like`) |
-| `helm/demo-app/` | Helm chart for the demo web app (nginx) |
+| `helm/demo-app/` | Helm chart for the demo web app (nginx), with a `values.schema.json` that validates `values.yaml` |
 | `argocd/demo-app.yaml` | Argo CD Application: deploy `helm/demo-app` from `main` |
 | `argocd/monitoring.yaml` | Argo CD Application: install Prometheus and Grafana (`kube-prometheus-stack`) |
 | `.github/workflows/terraform.yml` | CI: secret scan, `fmt`, `validate`, `plan`, apply-and-test |
@@ -103,8 +103,9 @@ pre-commit install
 The workflow in `.github/workflows/terraform.yml` runs on every pull request and every push to `main`:
 
 1. **secret-scan** scans the full Git history with gitleaks.
-2. **plan** checks formatting (`terraform fmt`), starts LocalStack, runs `terraform init`, `validate` and `plan`.
-3. **apply-test** runs once for `dev` and once for `prod-like`, in parallel. It applies the stack in a fresh LocalStack, then checks that the bucket exists, that versioning is enabled and that the DynamoDB table exists.
+2. **helm-lint** runs `helm lint` and `helm template` on the Helm chart. The chart's `values.schema.json` makes this fail on wrong value types, for example a replica count that is not a number.
+3. **plan** checks formatting (`terraform fmt`), starts LocalStack, runs `terraform init`, `validate` and `plan`.
+4. **apply-test** runs once for `dev` and once for `prod-like`, in parallel. It applies the stack in a fresh LocalStack, then checks that the bucket exists, that versioning is enabled and that the DynamoDB table exists.
 
 The jobs need a repository secret named `LOCALSTACK_AUTH_TOKEN` (a LocalStack CI Auth Token). Dependabot pull requests read secrets from a separate store, so the same token must also be added as a Dependabot secret.
 

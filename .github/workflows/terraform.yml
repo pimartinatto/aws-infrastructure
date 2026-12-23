@@ -15,6 +15,15 @@ jobs:
       - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          
+  helm-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint the chart (also checks values.yaml against values.schema.json)
+        run: helm lint helm/demo-app
+      - name: Render the chart
+        run: helm template demo helm/demo-app > /dev/null
 
   plan:
     runs-on: ubuntu-latest
@@ -35,6 +44,7 @@ jobs:
       - run: lstk terraform init
       - run: terraform validate
       - run: lstk terraform plan -var-file=envs/dev.tfvars
+
   apply-test:
     needs: plan
     runs-on: ubuntu-latest
