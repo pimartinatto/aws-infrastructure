@@ -25,6 +25,18 @@ jobs:
       - name: Render the chart
         run: helm template demo helm/demo-app > /dev/null
 
+  terraform-kind:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform-kind
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate      
+
   plan:
     runs-on: ubuntu-latest
     defaults:

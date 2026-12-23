@@ -105,8 +105,9 @@ The workflow in `.github/workflows/terraform.yml` runs on every pull request and
 
 1. **secret-scan** scans the full Git history with gitleaks.
 2. **helm-lint** runs `helm lint` and `helm template` on the Helm chart. The chart's `values.schema.json` makes this fail on wrong value types, for example a replica count that is not a number.
-3. **plan** checks formatting (`terraform fmt`), starts LocalStack, runs `terraform init`, `validate` and `plan`.
-4. **apply-test** runs once for `dev` and once for `prod-like`, in parallel. It applies the stack in a fresh LocalStack, then checks that the bucket exists, that versioning is enabled and that the DynamoDB table exists.
+3. **terraform-kind** checks the Kubernetes-side Terraform in `terraform-kind/` with `terraform fmt -check`, `init -backend=false` and `validate`.
+4. **plan** checks formatting (`terraform fmt`), starts LocalStack, runs `terraform init`, `validate` and `plan`.
+5. **apply-test** runs once for `dev` and once for `prod-like`, in parallel. It applies the stack in a fresh LocalStack, then checks that the bucket exists, that versioning is enabled and that the DynamoDB table exists.
 
 The jobs need a repository secret named `LOCALSTACK_AUTH_TOKEN` (a LocalStack CI Auth Token). Dependabot pull requests read secrets from a separate store, so the same token must also be added as a Dependabot secret.
 
